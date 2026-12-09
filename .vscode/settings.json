@@ -1,0 +1,10 @@
+{
+  "java.project.sourcePaths": ["src"],
+  "java.project.outputPath": "out/vscode",
+  "java.project.referencedLibraries": ["lib/*.jar"],
+  "code-runner.ignoreSelection": true,
+  "code-runner.saveFileBeforeRun": true,
+  "code-runner.executorMap": {
+    "java": "cd \"$workspaceRoot\" && mkdir -p out && javac --release 17 -cp 'lib/*' -d out src/lab3/*.java && java -cp 'out:lib/*' \"lab3.$fileNameWithoutExt\""
+  }
+}

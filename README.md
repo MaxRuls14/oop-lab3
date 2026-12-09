@@ -1,14 +1,28 @@
-# OOP Lab 3 · The Car Station
+# Car Station — OOP Lab 3
 
-This is a runnable Java reference for Part A and Track 1. The handout asks students to write the code they present and describe their own work in the report.
+Java 17 implementation of the Car Station assignment (Part A, Track 1). It reads car records from text or JSON, routes cars through configured stations, records service statistics, and writes configurable logs.
 
-## Compile and run
+## Requirements
 
-Use JDK 17 or later. The `lib` directory includes the Apache-licensed Gson 2.10.1 JAR for JSON input, logs, and statistics.
+- JDK 17 or newer
+- Python 3.10 or newer to run the verification script
+- Gson 2.10.1 is included in `lib/` for JSON parsing
 
-In VS Code, open the whole `oop lab3` folder. Then open `src/lab3/Main.java` and select **Run Code** or **Run Java**. The default run uses `stations-good.conf`. The five rejected-car messages come from the bundled test data, and the summary shows the 12 cars that were served.
+## Build and run
 
-From a terminal in the project folder, pass a config filename to choose a scenario.
+Run these commands from the `oop-lab3` directory. The good configuration serves 12 valid cars; the broken configuration demonstrates station validation and unserved cars.
+
+### Windows PowerShell
+
+```powershell
+New-Item -ItemType Directory -Force out | Out-Null
+javac --release 17 -cp "lib/*" -d out (Get-ChildItem src/lab3 -Filter *.java | ForEach-Object { $_.FullName })
+java -cp "out;lib/*" lab3.Main stations-good.conf
+java -cp "out;lib/*" lab3.Main stations-broken.conf
+java -cp "out;lib/*" lab3.QueueDemo
+```
+
+### macOS or Linux
 
 ```sh
 mkdir -p out
@@ -18,20 +32,18 @@ java -cp 'out:lib/*' lab3.Main stations-broken.conf
 java -cp 'out:lib/*' lab3.QueueDemo
 ```
 
-The classpath separator is `;` on Windows. Console logs go to standard error. The program prints the JSON statistics to standard output, so use `> actual.json` to capture them. File logs append on each run. Relative input and log paths are resolved from the config's directory.
+The program writes its JSON summary to standard output and console logs to standard error. To save the summary, append `> actual.json` to a run command. File logs append to their configured file. Relative input and log paths are resolved from the directory containing the config file.
 
-| Config | Total | Served | Rejected | Unserved |
+| Configuration | Input cars | Served | Rejected | Unserved |
 | --- | ---: | ---: | ---: | ---: |
 | `stations-good.conf` | 17 | 12 | 5 | 0 |
 | `stations-broken.conf` | 17 | 4 | 5 | 8 |
 
-`cars.txt` is a hand-checked example with all five malformed record types from the handout. The included `stats.json` is the expected output for that example and the good config. Station `east` uses the growing `array` queue. It can receive car 5 when `express` fills. Set `log.level = TRACE` to see the complete route.
+`cars.txt` contains five intentionally malformed records. `stats.json` is the expected summary for that input with `stations-good.conf`. Station `east` has a growing array queue and can take car 5 when `express` is full. Fuel, passenger, dining, and consumption totals include served cars only; `TOTAL` counts served, rejected, and unserved cars.
 
-Fuel, passenger, meal, and consumption totals describe cars that received service. The total input count includes served, rejected, and unserved cars.
+## Configure logging
 
-## Change the log output
-
-Edit the existing settings in a copy of `stations-good.conf` in the same directory, then run `lab3.Main` with that file. Keep the station lines and input setting.
+Copy a station config and adjust its logging settings. Keep the station and input entries in the copy.
 
 ```properties
 log.level = TRACE
@@ -41,13 +53,19 @@ log.file = structured.log
 log.async = true
 ```
 
-Missing logging settings default to `INFO`, `console`, and the pattern `[%t] [%l] %n: %m`. If the file sink is selected without `log.file`, it uses `app.log`. The optional async sink preserves write order and drains at shutdown.
+Defaults are `INFO`, `console`, and `[%t] [%l] %n: %m`. The file sink uses `app.log` when `log.file` is omitted. The optional asynchronous sink preserves line order and drains pending writes during shutdown.
 
-## Verify the results
+## Verify the project
 
-`python3 tests/verify.py` compiles the Java code and exercises both configs in both input formats. It checks the sample, two independent seeded datasets, the three queues, and switching to JSON file logs via configuration alone.
+From the project directory:
 
-To compare with the course generator, run it in a scratch directory. Use its `stats.json` as the expected values. The example below assumes you already compiled the classes.
+```powershell
+py tests/verify.py
+```
+
+On macOS or Linux, use `python3 tests/verify.py`. The script compiles with Java 17, `-Xlint:all`, and `-Werror`. It checks the bundled example, deterministic seeded text and JSON inputs, all three queue implementations, config errors, log formatting, and asynchronous shutdown.
+
+To compare with the course generator, run it in a scratch directory and use its `stats.json` as the expected result. For example, after compiling:
 
 ```sh
 lab3_dir="$PWD"
@@ -57,26 +75,16 @@ cd out/generator-check
 python3 /path/to/course/generator.py --seed 42 --format lines --chaos 5
 printf '\nseed = 42\n' >> stations-good.conf
 java -cp "$lab3_dir/out:$lab3_dir/lib/*" lab3.Main stations-good.conf > actual.json
-python3 - <<'PY'
-import json
-from pathlib import Path
-
-expected = json.loads(Path("stats.json").read_text())
-actual = json.loads(Path("actual.json").read_text())
-assert {key: actual[key] for key in expected} == expected
-assert actual["UNSERVED"] == 0
-assert actual["SERVED"] == expected["TOTAL"] - expected["REJECTED"]
-print("All generator statistics match.")
-PY
 ```
 
-For JSON input, generate with `--format json` (or omit `--format`) and set `input = cars.json`. The `seed` setting copies optional generator metadata into the summary. Car files do not provide that metadata in their records.
+For JSON, generate with `--format json` (or omit `--format`) and set `input = cars.json` in the config. A `seed` config entry adds generator metadata to the summary; it is not read from individual car records.
 
-## Follow a car through the program
+## Design overview
 
-- `Main` picks a `CarReader` based on the configured file extension. Readers reject invalid records individually and return valid cars in order.
-- `Dispatcher` tries stations in config order. After every `serve.every` valid dispatch attempts, including unserved cars, it drains all queues. It drains the final partial group at end of input.
-- `StationFactory` supplies each `CarStation` with a `Queue<Car>`, a `Refuelable`, and a `Dineable`. A `NONE` station receives `NoDining`. Service implementations update one shared `Stats`.
-- Station-specific configuration errors are logged and skipped. When no stations can be built, every valid car is reported as unserved. A missing config file or invalid global setting exits with a short error. The JSON reader expects an array of car objects. It rejects individual bad records, and malformed syntax across the document produces a file error.
+- `Main` reads settings and chooses a reader from the configured input extension. `LinesCarReader` and `JsonCarReader` reject malformed records individually; invalid JSON syntax fails the input file.
+- `Dispatcher` tries stations in config order. After each `serve.every` valid dispatch attempts, including unserved cars, it drains the station queues. It drains the final partial group at end of input.
+- `StationFactory` assembles each `CarStation` from a queue, a `Refuelable`, and a `Dineable`. `NoDining` is the Null Object for stations without meal service.
+- `LoggerFactory` creates the configured formatter and sinks. `MultiSink` sends the same line to each selected sink; `AsyncSink` preserves write order and waits for pending writes at shutdown.
+- Invalid station entries are logged and skipped. If no usable station remains, valid cars are counted as unserved. Invalid global settings or missing required files end the run with a short error.
 
-The [reference report](Car-Station-Reference-Report.pdf) explains the interfaces, the Null Object, and the measured results. The handout specifies a PR from `lab-poly-track-1` in your Lab 1 repository and a PDF or DOCX report in the course portal.
+See [implementation notes](Car-Station-Reference-Report.pdf) for the class map, queue behavior, verified scenarios, and a reflection prompt. Complete the reflection from your own experience before submitting a report.
